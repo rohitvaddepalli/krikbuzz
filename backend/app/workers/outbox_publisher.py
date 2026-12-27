@@ -14,8 +14,15 @@ from sqlalchemy import select
 logger = logging.getLogger(__name__)
 
 
-async def publish_pending_outbox_events(batch_size: int = 50) -> int:
-    """Publish unpublished outbox rows in creation/sequence order."""
+async def publish_pending_outbox_events(
+    batch_size: int = 50,
+    local_broadcast: callable | None = None,
+) -> int:
+    """Publish unpublished outbox rows in creation/sequence order.
+
+    When running single-process without Redis, `local_broadcast` delivers events
+    directly to in-process WebSocket rooms so live updates work without Redis.
+    """
     factory = get_session_factory()
     published_count = 0
 
@@ -34,6 +41,11 @@ async def publish_pending_outbox_events(batch_size: int = 50) -> int:
             row.attempts += 1
             ok = await publish_match_event(row.match_id, row.payload)
             if ok:
+                row.published_at = utc_now()
+                row.last_error = None
+                published_count += 1
+            elif local_broadcast is not None:
+                local_broadcast(row.match_id, row.payload)
                 row.published_at = utc_now()
                 row.last_error = None
                 published_count += 1

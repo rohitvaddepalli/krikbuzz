@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     # When true, simulator, outbox publisher, and AI commentary worker run
     # as asyncio background tasks inside the FastAPI process (single-service deploys).
     run_embedded_workers: bool = False
+    auto_migrate: bool = False
 
     outbox_poll_interval_ms: int = 100
     outbox_batch_size: int = 50

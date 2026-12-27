@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from app.core.config import get_settings
 from sqlalchemy.ext.asyncio import (
@@ -14,15 +15,51 @@ _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
 
 
+def normalize_async_db_url(raw_url: str) -> tuple[str, dict]:
+    """Normalize PostgreSQL URLs (including Neon) for SQLAlchemy + asyncpg."""
+    url = raw_url.strip()
+    if url.startswith("sqlite"):
+        return url, {}
+
+    if url.startswith("postgres://"):
+        url = "postgresql+asyncpg://" + url[len("postgres://") :]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+asyncpg://" + url[len("postgresql://") :]
+
+    parts = urlsplit(url)
+    query_pairs = parse_qsl(parts.query, keep_blank_values=True)
+    connect_args: dict = {}
+    filtered_pairs: list[tuple[str, str]] = []
+
+    for k, v in query_pairs:
+        lk = k.lower()
+        if lk == "sslmode":
+            if v.lower() in ("require", "verify-ca", "verify-full", "prefer"):
+                connect_args["ssl"] = "require"
+        elif lk == "channel_binding":
+            # asyncpg does not support libpq channel_binding query parameter
+            continue
+        else:
+            filtered_pairs.append((k, v))
+
+    normalized = urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urlencode(filtered_pairs), parts.fragment)
+    )
+    return normalized, connect_args
+
+
 def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         settings = get_settings()
+        db_url, connect_args = normalize_async_db_url(settings.database_url)
         kwargs: dict = {"pool_pre_ping": True}
-        if not settings.database_url.startswith("sqlite"):
+        if not db_url.startswith("sqlite"):
             kwargs["pool_size"] = 10
             kwargs["max_overflow"] = 20
-        _engine = create_async_engine(settings.database_url, **kwargs)
+        if connect_args:
+            kwargs["connect_args"] = connect_args
+        _engine = create_async_engine(db_url, **kwargs)
     return _engine
 
 

@@ -26,7 +26,10 @@ logger = logging.getLogger(__name__)
 async def _embedded_outbox_loop(poll_s: float, batch_size: int) -> None:
     while True:
         try:
-            count = await publish_pending_outbox_events(batch_size=batch_size)
+            count = await publish_pending_outbox_events(
+                batch_size=batch_size,
+                local_broadcast=ws_manager.broadcast,
+            )
             if count > 0:
                 continue
         except asyncio.CancelledError:
